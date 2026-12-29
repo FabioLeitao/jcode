@@ -150,7 +150,13 @@ fn provenance_tag(release: bool, hash: &str, dirty: bool) -> String {
 
 /// Client version plus provenance, e.g. `1.6.0+abc1234.dirty`.
 pub fn semver_with_provenance() -> String {
-    format!("{}+{}", semver(), provenance())
+    join_build_metadata(semver(), &provenance())
+}
+
+/// Append build metadata. A version may carry only one `+`.
+fn join_build_metadata(semver: &str, metadata: &str) -> String {
+    let separator = if semver.contains('+') { '.' } else { '+' };
+    format!("{semver}{separator}{metadata}")
 }
 
 /// Client version plus provenance and client flags: `.main` when a source
@@ -182,6 +188,11 @@ mod tests {
         assert_eq!(provenance_tag(false, "", false), "unknown");
         let v = format!("1.6.0+{}", provenance_tag(false, "ab c;12", true));
         assert_eq!(v, "1.6.0+abc12.dirty");
+        assert_eq!(super::join_build_metadata("1.6.0", "abc12"), "1.6.0+abc12");
+        assert_eq!(
+            super::join_build_metadata("1.6.0+up.0", "abc12"),
+            "1.6.0+up.0.abc12"
+        );
     }
 
     use super::parse_release_semver;

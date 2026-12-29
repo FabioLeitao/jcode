@@ -26,9 +26,10 @@ pub fn base_tag_offset(description: &str, base: (u32, u32, u32)) -> Option<u32> 
 /// Accept release identities without accepting arbitrary environment text.
 pub fn release_semver(value: &str) -> Option<String> {
     let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
-    let (core, prerelease) = match value.split_once('-') {
+    let (release, metadata) = split_build_metadata(value);
+    let (core, prerelease) = match release.split_once('-') {
         Some((core, suffix)) => (core, Some(suffix)),
-        None => (value, None),
+        None => (release, None),
     };
     let components: Vec<_> = core.split('.').collect();
     if components.len() != 3 || components.iter().any(|part| !numeric_component(part)) {
@@ -39,7 +40,27 @@ pub fn release_semver(value: &str) -> Option<String> {
     {
         return None;
     }
+    if let Some(metadata) = metadata
+        && !metadata.split('.').all(metadata_identifier)
+    {
+        return None;
+    }
     Some(value.to_string())
+}
+
+/// Split `1.2.3-rc.1+meta` into the release identity and its build metadata.
+fn split_build_metadata(value: &str) -> (&str, Option<&str>) {
+    match value.split_once('+') {
+        Some((release, metadata)) => (release, Some(metadata)),
+        None => (value, None),
+    }
+}
+
+fn metadata_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 fn prerelease_identifier(value: &str) -> bool {
@@ -53,7 +74,8 @@ fn prerelease_identifier(value: &str) -> bool {
 #[allow(dead_code)] // Used by build.rs, not runtime release identity parsing.
 pub fn semver_core(value: &str) -> Option<(u32, u32, u32)> {
     let trimmed = value.trim().trim_start_matches('v');
-    let core = trimmed.split_once('-').map_or(trimmed, |(core, _)| core);
+    let (release, _) = split_build_metadata(trimmed);
+    let core = release.split_once('-').map_or(release, |(core, _)| core);
     let mut parts = core.split('.');
     let (Ok(major), Ok(minor), Ok(patch)) = (
         parts.next()?.parse(),
@@ -125,6 +147,8 @@ mod tests {
             "1.2.3-alpha-beta",
             "1.2.3-01a",
             "1.2.3-18446744073709551616",
+            "1.12.0+up.0.770a7a7b.databoar.563b32f3.mcpprec",
+            "1.2.3-rc.1+build.01",
         ] {
             assert_eq!(release_semver(value).as_deref(), Some(value));
         }
@@ -146,6 +170,11 @@ mod tests {
             "1.2.3-rc.1\nINJECT=1",
             "01.0.0",
             "1.0.0\nINJECT=1",
+            "1.2.3+",
+            "1.2.3+a..b",
+            "1.2.3+a+b",
+            "1.2.3+a\nINJECT=1",
+            "01.0.0+a",
         ] {
             assert_eq!(release_semver(value), None, "{value}");
         }
@@ -157,6 +186,7 @@ mod tests {
             assert_eq!(semver_core(value), Some((0, 95, 1)), "{value}");
         }
         assert_eq!(semver_core("1.2.3-rc.1"), Some((1, 2, 3)));
+        assert_eq!(semver_core("1.12.0+up.0.770a-b"), Some((1, 12, 0)));
         for value in ["1.2", "1.2.beta-rc.1", "4294967296.1.2-rc.1"] {
             assert_eq!(semver_core(value), None, "{value}");
         }
